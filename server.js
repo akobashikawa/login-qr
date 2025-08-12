@@ -2,6 +2,7 @@ const fs = require('fs');
 const http = require('http');
 const https = require('https');
 const path = require('path');
+const { Server } = require('socket.io');
 const app = require('./app');
 
 const HTTP_PORT = parseInt(process.env.PORT || '3000', 10);
@@ -18,7 +19,10 @@ function hasCerts(dir) {
   }
 }
 
-http.createServer(app).listen(HTTP_PORT, () => {
+const httpServer = http.createServer(app);
+let httpsServer = null;
+
+httpServer.listen(HTTP_PORT, () => {
   console.log(`HTTP listening on http://localhost:${HTTP_PORT}`);
 });
 
@@ -27,9 +31,41 @@ if (hasCerts(SSL_DIR)) {
     key: fs.readFileSync(path.join(SSL_DIR, 'key.pem')),
     cert: fs.readFileSync(path.join(SSL_DIR, 'cert.pem')),
   };
-  https.createServer(options, app).listen(HTTPS_PORT, () => {
+  httpsServer = https.createServer(options, app);
+  httpsServer.listen(HTTPS_PORT, () => {
     console.log(`HTTPS listening on https://localhost:${HTTPS_PORT}`);
   });
 } else {
   console.log('No SSL certs found; HTTPS disabled.');
 }
+
+// Socket.IO en HTTP y (si existe) HTTPS
+const ioHttp = new Server(httpServer, { cors: { origin: true } });
+const ioHttps = httpsServer ? new Server(httpsServer, { cors: { origin: true } }) : null;
+
+function onConnection(socket) {
+  socket.on('join', (code) => {
+    if (typeof code === 'string' && code.trim()) {
+      socket.join(code.trim());
+    }
+  });
+  socket.on('leave', (code) => {
+    if (typeof code === 'string' && code.trim()) {
+      socket.leave(code.trim());
+    }
+  });
+}
+
+ioHttp.on('connection', onConnection);
+if (ioHttps) ioHttps.on('connection', onConnection);
+
+function emitTo(room, event, payload) {
+  ioHttp.to(room).emit(event, payload);
+  if (ioHttps) ioHttps.to(room).emit(event, payload);
+}
+
+// Exponer notificador a la app
+app.set('notify', {
+  approved: (code) => emitTo(code, 'approved', { code }),
+  expired: (code) => emitTo(code, 'expired', { code }),
+});

@@ -70,6 +70,8 @@
     <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
     <!-- QRious para generar QR del code (CDN) -->
     <script src="https://cdn.jsdelivr.net/npm/qrious@4.0.2/dist/qrious.min.js"></script>
+    <!-- Socket.IO client servido por el backend (compatible con la versión del server) -->
+    <script src="/socket.io/socket.io.js"></script>
     <script>
       const { createApp } = Vue;
       const app = createApp({
@@ -79,7 +81,7 @@
             status: '',
             statusState: '',
             loading: false,
-            endpoint: '/api/login', // configurable
+            endpoint: '/api/login',
             // flujo QR
             qr: { code: '', expiresAt: 0, approved: false },
             timerId: null,
@@ -88,6 +90,7 @@
             _stream: null,
             _scanCanvas: null,
             _scanCtx: null,
+            socket: null,
           };
         },
         computed: {
@@ -103,12 +106,35 @@
           },
         },
         methods: {
+          ensureSocket() {
+            if (this.socket) return this.socket;
+            // Conectar al mismo origen (HTTP o HTTPS)
+            this.socket = io({ withCredentials: true });
+            this.socket.on('connect', () => {
+              if (this.qr.code) this.socket.emit('join', this.qr.code);
+            });
+            this.socket.on('approved', (payload) => {
+              if (payload?.code === this.qr.code) {
+                this.qr.approved = true;
+                clearInterval(this.timerId);
+              }
+            });
+            this.socket.on('expired', (payload) => {
+              if (payload?.code === this.qr.code) {
+                clearInterval(this.timerId);
+                this.qr = { code: '', expiresAt: 0, approved: false };
+                this.status = 'Código expirado';
+                this.statusState = 'error';
+              }
+            });
+            return this.socket;
+          },
           async startFlow() {
             this.loading = true;
             try {
               const { data } = await axios.post('/api/qr/start');
               this.qr = { code: data.code, expiresAt: data.expiresAt, approved: false };
-              this.pollStatus();
+              this.ensureSocket().emit('join', data.code);
               this.scheduleTick();
             } finally {
               this.loading = false;
@@ -117,24 +143,8 @@
           scheduleTick() {
             clearInterval(this.timerId);
             this.timerId = setInterval(() => {
-              // forzar recomputación de remainingSeconds
               this.qr = { ...this.qr };
             }, 1000);
-          },
-          async pollStatus() {
-            if (!this.qr.code) return;
-            try {
-              const { data } = await axios.get('/api/qr/status', { params: { code: this.qr.code } });
-              if (data.approved) {
-                this.qr.approved = true;
-                clearInterval(this.timerId);
-                // Aquí podrías establecer sesión/tokens.
-              } else if (!data.expired) {
-                setTimeout(this.pollStatus, 1200);
-              }
-            } catch (_) {
-              setTimeout(this.pollStatus, 1500);
-            }
           },
           async send() {
             if (!this.code) return;
