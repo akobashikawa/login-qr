@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Login QR</title>
+
+    <link rel="stylesheet" href="https://matcha.mizu.sh/matcha.css">
+</head>
+<body>
+    <header>
+        <h1>Login QR</h1>
+        <p>Escanea el código QR para iniciar sesión.</p>
+    </header>
+    <main id="app" class="container">
+        <section>
+            <h2>Generar QR para esta sesión</h2>
+            <div class="row">
+              <button type="button" @click="startFlow" :disabled="loading" data-cy="qr-start">Generar código</button>
+              <span v-if="qr.code">Código: <strong data-cy="qr-code">{{ qr.code }}</strong></span>
+            </div>
+            <div v-if="qr.code">
+              <img :src="qrImageUrl" alt="QR" style="max-width:200px; background:#fff; padding:8px" data-cy="qr-img" />
+              <p>Expira en: {{ remainingSeconds }}s</p>
+              <p v-if="qr.approved" class="success">Aprobado. Autenticando…</p>
+            </div>
+        </section>
+        <hr />
+        <section>
+            <h2>Ingresar código manualmente</h2>
+            <form id="manual-form" @submit.prevent="send">
+                <label for="code">Código</label>
+                <input id="code" name="code" type="text" required minlength="1"
+                       placeholder="Ingresa el código" data-cy="code-input"
+                       v-model.trim="code" :disabled="loading" />
+                <div class="row">
+                    <button id="send" type="submit" data-cy="send-btn"
+                            :disabled="!code || loading">
+                        {{ loading ? 'Enviando…' : 'Enviar' }}
+                    </button>
+                </div>
+            </form>
+            <p aria-live="polite" data-cy="status-msg" :data-state="statusState">{{ status }}</p>
+        </section>
+        <section>
+            <h2>Subir imagen con QR</h2>
+            <input type="file" accept="image/*" @change="onFileChange" data-cy="qr-file" />
+            <p class="note">Al seleccionar una imagen con un QR, intentaremos decodificarlo y rellenar el campo de código.</p>
+        </section>
+        <section>
+            <h2>Escanear con cámara</h2>
+            <div class="row">
+                <button type="button" @click="startCamera" data-cy="cam-start" :disabled="camActive || loading">Iniciar cámara</button>
+                <button type="button" @click="stopCamera" data-cy="cam-stop" :disabled="!camActive">Detener</button>
+            </div>
+            <video ref="video" data-cy="cam-video" autoplay playsinline muted style="max-width: 100%; aspect-ratio: 4/3; background: #000; display: block"></video>
+            <p v-if="camError" class="error">{{ camError }}</p>
+        </section>
+    </main>
+    <footer>
+        <p>&copy; 2025 AKC Studio</p>
+        <p>GitHub <a href="https://github.com/akobashikawa">akobashikawa</a></p>
+    </footer>
+
+    <!-- Vue 3 (CDN) -->
+    <script src="https://cdn.jsdelivr.net/npm/vue@3/dist/vue.global.prod.js"></script>
+    <!-- Axios (CDN) -->
+    <script src="https://cdn.jsdelivr.net/npm/axios@1/dist/axios.min.js"></script>
+    <!-- jsQR (CDN) -->
+    <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
+    <!-- QRious para generar QR del code (CDN) -->
+    <script src="https://cdn.jsdelivr.net/npm/qrious@4.0.2/dist/qrious.min.js"></script>
+
+    <!-- Configuración para servir este frontend desde otro servidor y carga dinámica de Socket.IO -->
+    <script>
+      // Lee configuración desde query params (?apiBase=...&socketUrl=...&socketPath=...&saveConfig=1),
+      // localStorage, o variables globales (window.API_BASE, window.SOCKET_URL, window.SOCKET_PATH)
+      (function () {
+        const params = new URLSearchParams(location.search);
+        const gmap = { apiBase: 'API_BASE', socketUrl: 'SOCKET_URL', socketPath: 'SOCKET_PATH' };
+        const pick = (k, def = '') => {
+          const qp = params.get(k);
+          if (qp !== null) return qp;
+          const ls = localStorage.getItem(k);
+          if (ls !== null) return ls;
+          const g = window[gmap[k]];
+          return (typeof g === 'string' && g) ? g : def;
+        };
+        const cfg = {
+          apiBase: pick('apiBase', ''),
+          socketUrl: pick('socketUrl', ''),
+          socketPath: pick('socketPath', '/socket.io'),
+          save: params.get('saveConfig') === '1',
+        };
+        if (cfg.save) {
+          try {
+            localStorage.setItem('apiBase', cfg.apiBase);
+            localStorage.setItem('socketUrl', cfg.socketUrl);
+            localStorage.setItem('socketPath', cfg.socketPath);
+          } catch (_) { /* ignore */ }
+        }
+        window.__CFG = cfg;
+      })();
+
+      // Configura Axios para apuntar al backend correcto y enviar cookies si aplica
+      if (window.__CFG && window.__CFG.apiBase) {
+        axios.defaults.baseURL = window.__CFG.apiBase;
+      }
+      axios.defaults.withCredentials = true;
+
+      // Carga el cliente de Socket.IO desde el backend indicado o usa CDN como fallback
+      window.__loadSocketClient = function () {
+        return new Promise((resolve, reject) => {
+          if (window.io) return resolve();
+          const cfg = window.__CFG || {};
+          let src = '';
+          try {
+            const base = cfg.socketUrl || cfg.apiBase || '';
+            if (base) {
+              src = new URL((cfg.socketPath || '/socket.io').replace(/\/$/, '') + '/socket.io.js', base).toString();
+            } else {
+              src = '/socket.io/socket.io.js'; // mismo origen (dev por defecto)
+            }
+          } catch (e) {
+            src = '/socket.io/socket.io.js';
+          }
+          const s = document.createElement('script');
+          s.src = src;
+          s.async = true;
+          s.crossOrigin = 'anonymous';
+          s.onload = () => resolve();
+          s.onerror = () => {
+            // Fallback a CDN compatible (v4.7.5)
+            const cdn = document.createElement('script');
+            cdn.src = 'https://cdn.jsdelivr.net/npm/socket.io-client@4.7.5/dist/socket.io.min.js';
+            cdn.async = true;
+            cdn.crossOrigin = 'anonymous';
+            cdn.onload = () => resolve();
+            cdn.onerror = reject;
+            document.head.appendChild(cdn);
+          };
+          document.head.appendChild(s);
+        });
+      };
+    </script>
+
+    <script>
+      const { createApp } = Vue;
+      const app = createApp({
+        data() {
+          return {
+            code: '',
+            status: '',
+            statusState: '',
+            loading: false,
+            endpoint: '/api/login',
+            // flujo QR
+            qr: { code: '', expiresAt: 0, approved: false },
+            timerId: null,
+            camActive: false,
+            camError: '',
+            _stream: null,
+            _scanCanvas: null,
+            _scanCtx: null,
+            socket: null,
+          };
+        },
+        computed: {
+          qrImageUrl() {
+            if (!this.qr.code) return '';
+            const qr = new QRious({ value: this.qr.code, size: 200 });
+            return qr.toDataURL();
+          },
+          remainingSeconds() {
+            if (!this.qr.expiresAt) return 0;
+            const s = Math.max(0, Math.ceil((this.qr.expiresAt - Date.now()) / 1000));
+            return s;
+          },
+        },
+        methods: {
+          async ensureSocket() {
+            if (this.socket) return this.socket;
+            // Cargar el cliente si aún no está presente
+            if (typeof window.__loadSocketClient === 'function') {
+              try { await window.__loadSocketClient(); } catch (_) { /* ignore */ }
+            }
+            const cfg = window.__CFG || {};
+            const opts = { withCredentials: true, path: cfg.socketPath || '/socket.io' };
+            // Conectar a la URL configurada (si se proporciona), o mismo origen
+            this.socket = cfg.socketUrl ? io(cfg.socketUrl, opts) : io(opts);
+            this.socket.on('connect', () => {
+              if (this.qr.code) this.socket.emit('join', this.qr.code);
+            });
+            this.socket.on('approved', (payload) => {
+              if (payload?.code === this.qr.code) {
+                this.qr.approved = true;
+                clearInterval(this.timerId);
+              }
+            });
+            this.socket.on('expired', (payload) => {
+              if (payload?.code === this.qr.code) {
+                clearInterval(this.timerId);
+                this.qr = { code: '', expiresAt: 0, approved: false };
+                this.status = 'Código expirado';
+                this.statusState = 'error';
+              }
+            });
+            return this.socket;
+          },
+          async startFlow() {
+            this.loading = true;
+            try {
+              const { data } = await axios.post('/api/qr/start');
+              this.qr = { code: data.code, expiresAt: data.expiresAt, approved: false };
+              const sock = await this.ensureSocket();
+              sock.emit('join', data.code);
+              this.scheduleTick();
+            } finally {
+              this.loading = false;
+            }
+          },
+          scheduleTick() {
+            clearInterval(this.timerId);
+            this.timerId = setInterval(() => {
+              this.qr = { ...this.qr };
+            }, 1000);
+          },
+          async send() {
+            if (!this.code) return;
+            this.loading = true;
+            this.status = 'Enviando…';
+            this.statusState = '';
+            try {
+              const res = await axios.post(this.endpoint, { code: this.code.trim() });
+              if (res.status < 200 || res.status >= 300) throw new Error('HTTP ' + res.status);
+              this.status = 'Envío con éxito';
+              this.statusState = 'success';
+            } catch (err) {
+              if (err.response && err.response.status === 404) {
+                this.status = 'No aprobado';
+              } else if (err.response && err.response.status === 410) {
+                this.status = 'Código expirado';
+              } else {
+                this.status = 'Error al enviar';
+              }
+              this.statusState = 'error';
+            } finally {
+              this.loading = false;
+            }
+          },
+          async onFileChange(event) {
+            const file = event.target.files && event.target.files[0];
+            if (!file) return;
+            try {
+              const img = await this.loadImageFile(file);
+              const { imageData, width, height } = this.imageToImageData(img);
+              const result = typeof jsQR === 'function' ? jsQR(imageData.data, width, height) : null;
+              if (result && result.data) {
+                this.code = result.data;
+              } else {
+                this.status = 'No se pudo leer el QR';
+                this.statusState = 'error';
+              }
+            } catch (e) {
+              this.status = 'Error al procesar la imagen';
+              this.statusState = 'error';
+            }
+          },
+          loadImageFile(file) {
+            return new Promise((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () => {
+                const img = new Image();
+                img.onload = () => resolve(img);
+                img.onerror = reject;
+                img.src = reader.result;
+              };
+              reader.onerror = reject;
+              reader.readAsDataURL(file);
+            });
+          },
+          imageToImageData(img) {
+            const canvas = document.createElement('canvas');
+            const ctx = canvas.getContext('2d');
+            const maxSide = 1024;
+            let { width, height } = img;
+            const scale = Math.min(1, maxSide / Math.max(width, height));
+            width = Math.max(1, Math.floor(width * scale));
+            height = Math.max(1, Math.floor(height * scale));
+            canvas.width = width;
+            canvas.height = height;
+            ctx.drawImage(img, 0, 0, width, height);
+            const imageData = ctx.getImageData(0, 0, width, height);
+            return { imageData, width, height };
+          },
+          async startCamera() {
+            this.camError = '';
+            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+              this.camError = 'La cámara no está soportada en este navegador.';
+              return;
+            }
+            if (this.camActive) return;
+            try {
+              const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+              const video = this.$refs.video;
+              video.srcObject = stream;
+              this._stream = stream;
+              await (video.play?.() || Promise.resolve());
+              this.camActive = true;
+              this.scanLoop();
+            } catch (e) {
+              this.camError = 'No se pudo acceder a la cámara';
+            }
+          },
+          stopCamera() {
+            if (this._stream) {
+              this._stream.getTracks().forEach(t => t.stop && t.stop());
+              this._stream = null;
+            }
+            this.camActive = false;
+          },
+          scanLoop() {
+            if (!this.camActive) return;
+            const video = this.$refs.video;
+            const vw = video.videoWidth || 640;
+            const vh = video.videoHeight || 480;
+            if (!this._scanCanvas) {
+              this._scanCanvas = document.createElement('canvas');
+              this._scanCtx = this._scanCanvas.getContext('2d');
+            }
+            this._scanCanvas.width = vw;
+            this._scanCanvas.height = vh;
+            this._scanCtx.drawImage(video, 0, 0, vw, vh);
+            try {
+              const imageData = this._scanCtx.getImageData(0, 0, vw, vh);
+              const result = typeof jsQR === 'function' ? jsQR(imageData.data, vw, vh) : null;
+              if (result && result.data) {
+                this.code = result.data;
+                this.status = 'QR leído';
+                this.statusState = 'success';
+                this.stopCamera();
+                return;
+              }
+            } catch (e) {
+              // ignorar
+            }
+            requestAnimationFrame(() => this.scanLoop());
+          },
+        },
+        mounted() {
+          // Pre-cargar el cliente de Socket.IO en segundo plano para reducir latencia
+          if (typeof window.__loadSocketClient === 'function') {
+            window.__loadSocketClient().catch(() => {});
+          }
+        }
+      }).mount('#app');
+      window.__app = app;
+    </script>
+</body>
+</html>
