@@ -29,6 +29,11 @@
             </form>
             <p aria-live="polite" data-cy="status-msg" :data-state="statusState">{{ status }}</p>
         </section>
+        <section>
+            <h2>Subir imagen con QR</h2>
+            <input type="file" accept="image/*" @change="onFileChange" data-cy="qr-file" />
+            <p class="note">Al seleccionar una imagen con un QR, intentaremos decodificarlo y rellenar el campo de código.</p>
+        </section>
     </main>
     <footer>
         <p>&copy; 2025 AKC Studio</p>
@@ -39,6 +44,8 @@
     <script src="https://cdn.jsdelivr.net/npm/vue@3/dist/vue.global.prod.js"></script>
     <!-- Axios (CDN) -->
     <script src="https://cdn.jsdelivr.net/npm/axios@1/dist/axios.min.js"></script>
+    <!-- jsQR (CDN) -->
+    <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
     <script>
       const { createApp } = Vue;
       createApp({
@@ -68,6 +75,52 @@
             } finally {
               this.loading = false;
             }
+          },
+          async onFileChange(event) {
+            const file = event.target.files && event.target.files[0];
+            if (!file) return;
+            try {
+              const img = await this.loadImageFile(file);
+              const { imageData, width, height } = this.imageToImageData(img);
+              // jsQR está en global
+              const result = typeof jsQR === 'function' ? jsQR(imageData.data, width, height) : null;
+              if (result && result.data) {
+                this.code = result.data;
+              } else {
+                this.status = 'No se pudo leer el QR';
+                this.statusState = 'error';
+              }
+            } catch (e) {
+              this.status = 'Error al procesar la imagen';
+              this.statusState = 'error';
+            }
+          },
+          loadImageFile(file) {
+            return new Promise((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () => {
+                const img = new Image();
+                img.onload = () => resolve(img);
+                img.onerror = reject;
+                img.src = reader.result;
+              };
+              reader.onerror = reject;
+              reader.readAsDataURL(file);
+            });
+          },
+          imageToImageData(img) {
+            const canvas = document.createElement('canvas');
+            const ctx = canvas.getContext('2d');
+            const maxSide = 1024; // limitar tamaño para rendimiento
+            let { width, height } = img;
+            const scale = Math.min(1, maxSide / Math.max(width, height));
+            width = Math.max(1, Math.floor(width * scale));
+            height = Math.max(1, Math.floor(height * scale));
+            canvas.width = width;
+            canvas.height = height;
+            ctx.drawImage(img, 0, 0, width, height);
+            const imageData = ctx.getImageData(0, 0, width, height);
+            return { imageData, width, height };
           },
         },
       }).mount('#app');
