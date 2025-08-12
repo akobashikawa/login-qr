@@ -7,13 +7,17 @@
   "license": "ISC",
   "scripts": {
     "start": "serve -l 3000 .",
+    "start:https": "http-server -S -C ssl/cert.pem -K ssl/key.pem -p 3443 .",
     "cy:open": "cypress open",
     "cy:run": "cypress run",
     "test": "start-server-and-test start http://localhost:3000 cy:open",
-    "test:headless": "start-server-and-test start http://localhost:3000 cy:run"
+    "test:https": "start-server-and-test start:https https://localhost:3443 \"cypress open --config baseUrl=https://localhost:3443\"",
+    "test:headless": "start-server-and-test start http://localhost:3000 cy:run",
+    "test:https:headless": "start-server-and-test start:https https://localhost:3443 \"cypress run --config baseUrl=https://localhost:3443\""
   },
   "devDependencies": {
     "cypress": "^14.5.4",
+    "http-server": "^14.1.1",
     "serve": "^14.2.3",
     "start-server-and-test": "^2.0.3"
   }

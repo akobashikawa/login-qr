@@ -1,4 +1,6 @@
 node_modules
 cypress/videos
 cypress/screenshots
-_res
+ssl/*.pem
+ssl/*.crt
+ssl/*.key
