@@ -147,7 +147,13 @@
               this.status = 'Envío con éxito';
               this.statusState = 'success';
             } catch (err) {
-              this.status = 'Error al enviar';
+              if (err.response && err.response.status === 404) {
+                this.status = 'No aprobado';
+              } else if (err.response && err.response.status === 410) {
+                this.status = 'Código expirado';
+              } else {
+                this.status = 'Error al enviar';
+              }
               this.statusState = 'error';
             } finally {
               this.loading = false;

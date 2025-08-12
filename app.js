@@ -61,19 +61,18 @@ app.post('/api/login', (req, res) => {
     return res.status(400).json({ ok: false, error: 'INVALID_CODE' });
   }
   cleanupExpired();
-  const entry = codes.get(code.trim());
+  const key = code.trim();
+  const entry = codes.get(key);
   if (!entry) {
-    // Para compatibilidad con el flujo inicial sin /api/qr/start,
-    // aceptamos códigos "sueltos" como éxito simple.
-    return res.status(200).json({ ok: true, note: 'NO_TRACKED_CODE' });
+    // Si el código no existe, devolver 404 para que el cliente muestre "No aprobado"
+    return res.status(404).json({ ok: false, error: 'UNKNOWN_CODE' });
   }
   if (isExpired(entry)) {
-    codes.delete(code.trim());
+    codes.delete(key);
     return res.status(410).json({ ok: false, error: 'EXPIRED' });
   }
   entry.approved = true;
-  // entry.user = 'demo-user'; // si existiera auth, asociar usuario aquí
-  codes.set(code.trim(), entry);
+  codes.set(key, entry);
   return res.status(200).json({ ok: true, approved: true });
 });
 
