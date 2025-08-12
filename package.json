@@ -6,8 +6,8 @@
   "author": "",
   "license": "ISC",
   "scripts": {
-    "start": "serve -l 3000 .",
-    "start:https": "http-server -S -C ssl/cert.pem -K ssl/key.pem -p 3443 .",
+    "start": "node server.js",
+    "start:https": "node server.js",
     "cy:open": "cypress open",
     "cy:run": "cypress run",
     "test": "start-server-and-test start http://localhost:3000 cy:open",
@@ -20,5 +20,8 @@
     "http-server": "^14.1.1",
     "serve": "^14.2.3",
     "start-server-and-test": "^2.0.3"
+  },
+  "dependencies": {
+    "express": "^4.21.2"
   }
 }

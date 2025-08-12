@@ -13,7 +13,23 @@
         <p>Escanea el código QR para iniciar sesión.</p>
     </header>
     <main id="app" class="container">
-        <section>
+        <section class="camera-scan">
+            <h2>Escanear con cámara</h2>
+            <div class="row">
+                <button type="button" @click="startCamera" data-cy="cam-start" :disabled="camActive || loading">Iniciar cámara</button>
+                <button type="button" @click="stopCamera" data-cy="cam-stop" :disabled="!camActive">Detener</button>
+            </div>
+            <video ref="video" data-cy="cam-video" autoplay playsinline muted style="max-width: 100%; aspect-ratio: 4/3; background: #000; display: block"></video>
+            <p v-if="camError" class="error">{{ camError }}</p>
+        </section>
+        
+        <section class="qr-upload">
+            <h2>Subir imagen con QR</h2>
+            <input type="file" accept="image/*" @change="onFileChange" data-cy="qr-file" />
+            <p class="note">Al seleccionar una imagen con un QR, intentaremos decodificarlo y rellenar el campo de código.</p>
+        </section>
+        
+        <section class="manual-input">
             <h2>Ingresar código manualmente</h2>
             <form id="manual-form" @submit.prevent="send">
                 <label for="code">Código</label>
@@ -28,20 +44,6 @@
                 </div>
             </form>
             <p aria-live="polite" data-cy="status-msg" :data-state="statusState">{{ status }}</p>
-        </section>
-        <section>
-            <h2>Subir imagen con QR</h2>
-            <input type="file" accept="image/*" @change="onFileChange" data-cy="qr-file" />
-            <p class="note">Al seleccionar una imagen con un QR, intentaremos decodificarlo y rellenar el campo de código.</p>
-        </section>
-        <section>
-            <h2>Escanear con cámara</h2>
-            <div class="row">
-                <button type="button" @click="startCamera" data-cy="cam-start" :disabled="camActive || loading">Iniciar cámara</button>
-                <button type="button" @click="stopCamera" data-cy="cam-stop" :disabled="!camActive">Detener</button>
-            </div>
-            <video ref="video" data-cy="cam-video" autoplay playsinline muted style="max-width: 100%; aspect-ratio: 4/3; background: #000; display: block"></video>
-            <p v-if="camError" class="error">{{ camError }}</p>
         </section>
     </main>
     <footer>
