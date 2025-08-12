@@ -13,23 +13,20 @@
         <p>Escanea el código QR para iniciar sesión.</p>
     </header>
     <main id="app" class="container">
-        <section class="camera-scan">
-            <h2>Escanear con cámara</h2>
+        <section>
+            <h2>Generar QR para esta sesión</h2>
             <div class="row">
-                <button type="button" @click="startCamera" data-cy="cam-start" :disabled="camActive || loading">Iniciar cámara</button>
-                <button type="button" @click="stopCamera" data-cy="cam-stop" :disabled="!camActive">Detener</button>
+              <button type="button" @click="startFlow" :disabled="loading" data-cy="qr-start">Generar código</button>
+              <span v-if="qr.code">Código: <strong data-cy="qr-code">{{ qr.code }}</strong></span>
             </div>
-            <video ref="video" data-cy="cam-video" autoplay playsinline muted style="max-width: 100%; aspect-ratio: 4/3; background: #000; display: block"></video>
-            <p v-if="camError" class="error">{{ camError }}</p>
+            <div v-if="qr.code">
+              <img :src="qrImageUrl" alt="QR" style="max-width:200px; background:#fff; padding:8px" data-cy="qr-img" />
+              <p>Expira en: {{ remainingSeconds }}s</p>
+              <p v-if="qr.approved" class="success">Aprobado. Autenticando…</p>
+            </div>
         </section>
-        
-        <section class="qr-upload">
-            <h2>Subir imagen con QR</h2>
-            <input type="file" accept="image/*" @change="onFileChange" data-cy="qr-file" />
-            <p class="note">Al seleccionar una imagen con un QR, intentaremos decodificarlo y rellenar el campo de código.</p>
-        </section>
-        
-        <section class="manual-input">
+        <hr />
+        <section>
             <h2>Ingresar código manualmente</h2>
             <form id="manual-form" @submit.prevent="send">
                 <label for="code">Código</label>
@@ -45,6 +42,20 @@
             </form>
             <p aria-live="polite" data-cy="status-msg" :data-state="statusState">{{ status }}</p>
         </section>
+        <section>
+            <h2>Subir imagen con QR</h2>
+            <input type="file" accept="image/*" @change="onFileChange" data-cy="qr-file" />
+            <p class="note">Al seleccionar una imagen con un QR, intentaremos decodificarlo y rellenar el campo de código.</p>
+        </section>
+        <section>
+            <h2>Escanear con cámara</h2>
+            <div class="row">
+                <button type="button" @click="startCamera" data-cy="cam-start" :disabled="camActive || loading">Iniciar cámara</button>
+                <button type="button" @click="stopCamera" data-cy="cam-stop" :disabled="!camActive">Detener</button>
+            </div>
+            <video ref="video" data-cy="cam-video" autoplay playsinline muted style="max-width: 100%; aspect-ratio: 4/3; background: #000; display: block"></video>
+            <p v-if="camError" class="error">{{ camError }}</p>
+        </section>
     </main>
     <footer>
         <p>&copy; 2025 AKC Studio</p>
@@ -57,6 +68,8 @@
     <script src="https://cdn.jsdelivr.net/npm/axios@1/dist/axios.min.js"></script>
     <!-- jsQR (CDN) -->
     <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
+    <!-- QRious para generar QR del code (CDN) -->
+    <script src="https://cdn.jsdelivr.net/npm/qrious@4.0.2/dist/qrious.min.js"></script>
     <script>
       const { createApp } = Vue;
       const app = createApp({
@@ -66,7 +79,10 @@
             status: '',
             statusState: '',
             loading: false,
-            endpoint: '/api/login', // configurable más adelante
+            endpoint: '/api/login', // configurable
+            // flujo QR
+            qr: { code: '', expiresAt: 0, approved: false },
+            timerId: null,
             camActive: false,
             camError: '',
             _stream: null,
@@ -74,7 +90,52 @@
             _scanCtx: null,
           };
         },
+        computed: {
+          qrImageUrl() {
+            if (!this.qr.code) return '';
+            const qr = new QRious({ value: this.qr.code, size: 200 });
+            return qr.toDataURL();
+          },
+          remainingSeconds() {
+            if (!this.qr.expiresAt) return 0;
+            const s = Math.max(0, Math.ceil((this.qr.expiresAt - Date.now()) / 1000));
+            return s;
+          },
+        },
         methods: {
+          async startFlow() {
+            this.loading = true;
+            try {
+              const { data } = await axios.post('/api/qr/start');
+              this.qr = { code: data.code, expiresAt: data.expiresAt, approved: false };
+              this.pollStatus();
+              this.scheduleTick();
+            } finally {
+              this.loading = false;
+            }
+          },
+          scheduleTick() {
+            clearInterval(this.timerId);
+            this.timerId = setInterval(() => {
+              // forzar recomputación de remainingSeconds
+              this.qr = { ...this.qr };
+            }, 1000);
+          },
+          async pollStatus() {
+            if (!this.qr.code) return;
+            try {
+              const { data } = await axios.get('/api/qr/status', { params: { code: this.qr.code } });
+              if (data.approved) {
+                this.qr.approved = true;
+                clearInterval(this.timerId);
+                // Aquí podrías establecer sesión/tokens.
+              } else if (!data.expired) {
+                setTimeout(this.pollStatus, 1200);
+              }
+            } catch (_) {
+              setTimeout(this.pollStatus, 1500);
+            }
+          },
           async send() {
             if (!this.code) return;
             this.loading = true;
@@ -126,7 +187,7 @@
           imageToImageData(img) {
             const canvas = document.createElement('canvas');
             const ctx = canvas.getContext('2d');
-            const maxSide = 1024; // limitar tamaño para rendimiento
+            const maxSide = 1024;
             let { width, height } = img;
             const scale = Math.min(1, maxSide / Math.max(width, height));
             width = Math.max(1, Math.floor(width * scale));
@@ -186,7 +247,7 @@
                 return;
               }
             } catch (e) {
-              // ignorar, continuamos escaneando
+              // ignorar
             }
             requestAnimationFrame(() => this.scanLoop());
           },
