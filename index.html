@@ -15,11 +15,57 @@
         <p>Escanea el código QR para iniciar sesión.</p>
     </header>
     <main class="container">
-        
+        <section>
+            <h2>Ingresar código manualmente</h2>
+            <form id="manual-form">
+                <label for="code">Código</label>
+                <input id="code" name="code" type="text" required minlength="1" placeholder="Ingresa el código" data-cy="code-input" />
+                <div class="row">
+                    <button id="send" type="submit" disabled data-cy="send-btn">Enviar</button>
+                </div>
+            </form>
+            <p aria-live="polite" data-cy="status-msg"></p>
+        </section>
     </main>
     <footer>
         <p>&copy; 2025 AKC Studio</p>
         <p>GitHub <a href="https://github.com/akobashikawa">akobashikawa</a></p>
     </footer>
+    <script>
+      (function(){
+        const form = document.getElementById('manual-form');
+        const input = document.getElementById('code');
+        const btn = document.getElementById('send');
+        const status = document.querySelector('[data-cy="status-msg"]');
+        const endpoint = '/api/login'; // configurable más adelante
+
+        function updateButton(){
+          btn.disabled = !input.value.trim();
+        }
+        input.addEventListener('input', updateButton);
+        updateButton();
+
+        form.addEventListener('submit', async (e) => {
+          e.preventDefault();
+          btn.disabled = true;
+          status.textContent = 'Enviando…';
+          try {
+            const res = await fetch(endpoint, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ code: input.value.trim() })
+            });
+            if(!res.ok) throw new Error('HTTP '+res.status);
+            status.textContent = 'Envío con éxito';
+            status.dataset.state = 'success';
+          } catch (err) {
+            status.textContent = 'Error al enviar';
+            status.dataset.state = 'error';
+          } finally {
+            updateButton();
+          }
+        });
+      })();
+    </script>
 </body>
 </html>
